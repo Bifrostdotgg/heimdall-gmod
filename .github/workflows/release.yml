@@ -1,0 +1,48 @@
+name: Release
+
+# Publishes a release when a version tag is pushed, such as v0.2.0. Running servers
+# update themselves from it: the bot reads the newest release and tells them the
+# hash GitHub gives for heimdall-core.lua. The Workshop version is uploaded by hand.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Give this environment required reviewers to make a release wait for a person.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [ "$TAG" = "v$(tr -d '[:space:]' < VERSION)" ] || { echo "VERSION does not match $TAG" >&2; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || { echo "$TAG is not on main" >&2; exit 1; }
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends luajit
+          ./build.sh
+          (cd dist/workshop && zip -qr ../heimdall-workshop.zip .)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --verify-tag --generate-notes \
+            dist/heimdall-gmod.zip dist/heimdall-core.lua dist/heimdall-workshop.zip
