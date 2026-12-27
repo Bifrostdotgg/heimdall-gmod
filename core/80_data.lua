@@ -41,7 +41,7 @@ end
 
 -- Several addons registering together are one update.
 local function changed()
-    timer.Create("heimdall.registry", 1, 1, sendRegistry)
+    timer.Create("heimdall.registry", 3, 1, sendRegistry)
 end
 hook.Add("HeimdallConnected", "heimdall.data", changed)
 
@@ -176,8 +176,9 @@ function Heimdall.Emit(key, ply, values)
     local item = core.playerRef(ply)
     item.event, item.fields = key, {}
     for _, field in ipairs(event.fields) do
-        local value = istable(values) and values[field]
-        if value ~= nil then item.fields[field] = text(value, MAX_VALUE) end
+        local value
+        if istable(values) then value = values[field] end
+        item.fields[field] = value ~= nil and text(value, MAX_VALUE) or ""
     end
     waiting[#waiting + 1] = { at = SysTime(), item = item }
     return true

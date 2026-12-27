@@ -10,9 +10,12 @@ local EVERY_SECONDS = 2
 -- Admin mods read a player's group from a database after they join. Someone who still
 -- has none may only be waiting for it, so they are reported later.
 local SETTLE_SECONDS, SETTLE_WITHOUT_GROUP_SECONDS = 3, 20
+-- Some admin mods save a group first and set it a moment after.
+local SETTING_SECONDS = 3
 
--- For each player: when they were first seen, and the group last reported.
-local seenAt, reported = {}, {}
+-- For each player: when they were first seen, the group last reported, the group they
+-- joined with (false once it changed), and the group the bot put them in, and when.
+local seenAt, reported, joinedWith, given = {}, {}, {}, {}
 
 local function same(a, b)
     return string.lower(a) == string.lower(b)
@@ -20,51 +23,60 @@ end
 
 local function settled(ply)
     local wait = same(ply:GetUserGroup(), DEFAULT_GROUP) and SETTLE_WITHOUT_GROUP_SECONDS or SETTLE_SECONDS
-    return seenAt[ply] and SysTime() - seenAt[ply] >= wait
+    return SysTime() - seenAt[ply] >= wait
 end
 
-local function report(players)
-    if core.state ~= "online" or not core.settings.roleSync then return end
-    local list = {}
-    for _, ply in ipairs(players) do
-        if IsValid(ply) and settled(ply) then
-            local ref = core.playerRef(ply)
-            ref.group = ply:GetUserGroup()
-            -- The first since they joined.
-            ref.joined = reported[ply] == nil
-            reported[ply] = ref.group
-            list[#list + 1] = ref
-        end
-    end
-    if #list > 0 then core.send("roles.report", { players = list }) end
+-- Whether the bot put them in the group they have now.
+local function isGiven(ply, group)
+    local last = given[ply]
+    if not last then return false end
+    if same(last.group, group) then return true end
+    if SysTime() - last.at > SETTING_SECONDS then given[ply] = nil end
+    return false
 end
 
 timer.Create("heimdall.roles", EVERY_SECONDS, 0, function()
-    local changed = {}
+    local list, listed = {}, {}
     for _, ply in ipairs(core.players()) do
         seenAt[ply] = seenAt[ply] or SysTime()
-        if reported[ply] ~= ply:GetUserGroup() then changed[#changed + 1] = ply end
+        if settled(ply) then
+            local group = ply:GetUserGroup()
+            if joinedWith[ply] == nil then joinedWith[ply] = group end
+            if joinedWith[ply] ~= group then joinedWith[ply] = false end
+            local byBot = isGiven(ply, group)
+            if reported[ply] ~= group then
+                local ref = core.playerRef(ply)
+                ref.group = group
+                -- The bot must not take its own change, or a group the admin mod did not
+                -- keep, for something decided in game.
+                ref.given = byBot
+                ref.sinceJoin = joinedWith[ply] == group
+                list[#list + 1], listed[ply] = ref, group
+            end
+        end
     end
-    if #changed > 0 then report(changed) end
+    if #list == 0 or core.state ~= "online" or not core.settings.roleSync then return end
+    table.Merge(reported, listed)
+    core.send("roles.report", { players = list })
 end)
 
 hook.Add("PlayerDisconnected", "heimdall.roles", function(ply)
-    seenAt[ply], reported[ply] = nil, nil
+    seenAt[ply], reported[ply], joinedWith[ply], given[ply] = nil, nil, nil, nil
 end)
 
 -- Changes made while the connection was down are not known to the bot, so on
 -- connecting everyone is reported.
-hook.Add("HeimdallConnected", "heimdall.roles", function()
-    timer.Simple(0, function() report(core.players()) end)
-end)
+hook.Add("HeimdallConnected", "heimdall.roles", function() reported = {} end)
 
 core.on["roles.check"] = function(payload)
-    if not istable(payload.steamIds) then return report(core.players()) end
-    local players = {}
-    for _, steamId in ipairs(payload.steamIds) do
-        players[#players + 1] = core.playerBySteamId(steamId)
+    if not istable(payload.steamIds) then
+        reported = {}
+        return
     end
-    report(players)
+    for _, steamId in ipairs(payload.steamIds) do
+        local ply = core.playerBySteamId(steamId)
+        if ply then reported[ply] = nil end
+    end
 end
 
 -- ── Setting a group ────────────────────────────────────────────────────────
@@ -105,20 +117,22 @@ core.on["roles.set"] = function(payload)
     local from, to = payload.from, payload.to
     if not ply or not isstring(from) or not isstring(to) or to == "" then return end
     -- Changed since the bot last heard, so it has to decide again.
-    if not same(ply:GetUserGroup(), from) then return report({ ply }) end
+    if not same(ply:GetUserGroup(), from) then
+        reported[ply] = nil
+        return
+    end
 
     local group = asKnown(to)
     if not group then
         return core.log("%s should be in the group \"%s\" by their Discord roles, but it does not exist here.",
             ply:Nick(), to)
     end
+    given[ply] = { group = group, at = SysTime() }
     core.try("Setting a group", setGroup, ply, group)
-    -- Some admin mods save first and set the group after.
-    timer.Simple(1, function()
+    timer.Simple(SETTING_SECONDS, function()
         if not IsValid(ply) then return end
         if same(ply:GetUserGroup(), to) then
             core.log("%s is now in the group \"%s\", from their Discord roles.", ply:Nick(), to)
-            report({ ply })
         else
             core.log("Could not put %s in the group \"%s\".", ply:Nick(), to)
         end
