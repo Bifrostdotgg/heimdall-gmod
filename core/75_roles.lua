@@ -47,8 +47,8 @@ timer.Create("heimdall.roles", EVERY_SECONDS, 0, function()
             if reported[ply] ~= group then
                 local ref = core.playerRef(ply)
                 ref.group = group
-                -- The bot must not take its own change, or a group the admin mod did not
-                -- keep, for something decided in game.
+                -- The bot must not take its own change for one made in game, or a group that
+                -- the admin mod did not keep until the player joined again.
                 ref.given = byBot
                 ref.sinceJoin = joinedWith[ply] == group
                 list[#list + 1], listed[ply] = ref, group
