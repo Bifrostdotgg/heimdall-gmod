@@ -57,12 +57,12 @@ function core.post(path, body, done, options)
 end
 
 function core.reason(status, answer)
+    local message = istable(answer.error) and answer.error.message
+    if isstring(message) and message ~= "" then return message end
     -- Signatures carry the time, so a clock more than five minutes out is refused too.
     if status == 401 then
         return "the bot did not accept this server's key. Check that this machine's clock is right,"
             .. " or set the server up again with a new code"
     end
-    local message = istable(answer.error) and answer.error.message
-    if isstring(message) and message ~= "" then return message end
     return status == 0 and "the bot could not be reached" or ("HTTP " .. status)
 end

@@ -8,7 +8,11 @@ local core = Heimdall.core
 local HANDSHAKE_SECONDS = 20
 -- The bot sends a ping every 30 seconds.
 local SILENT_SECONDS = 100
-local FIRST_RETRY, LAST_RETRY = 5, 300
+-- How long the bot has to answer once connected.
+local ANSWER_SECONDS = 30
+-- The longest wait stays under the 3 minutes after which the bot calls a server
+-- offline, so servers are back in time when the bot itself was down.
+local FIRST_RETRY, LAST_RETRY = 5, 120
 -- After the bot refused this server, only a new setup code helps.
 local REFUSED_RETRY = 600
 -- How long to stay on polling before trying a WebSocket that failed again.
@@ -55,6 +59,7 @@ core.on.ping = function() core.send("pong", {}) end
 core.on.identify_ack = function(payload)
     retrySeconds = FIRST_RETRY
     if link.kind == "websocket" then socketRetrySeconds = FIRST_SOCKET_RETRY end
+    timer.Remove("heimdall.answer")
     core.state = "online"
     core.lastError = nil
     core.log("Connected as \"%s\" (%s).", tostring(payload.serverName),
@@ -69,6 +74,7 @@ local connect
 local function drop()
     local old = link
     link = nil
+    timer.Remove("heimdall.answer")
     if old then old.close() end
 end
 
@@ -96,6 +102,14 @@ local function use(newLink)
     lastHeard = SysTime()
     if old then old.close() end
     core.send("identify", core.identity())
+    -- Moving from polling to a WebSocket: what polling had not sent yet goes the new way.
+    if old and old.unsent then
+        for _, frame in ipairs(old.unsent()) do core.send(frame.type, frame.payload) end
+    end
+    -- Connected but never answered relays nothing, so start over.
+    timer.Create("heimdall.answer", ANSWER_SECONDS, 1, function()
+        if link == newLink then lost("the bot did not answer") end
+    end)
 end
 
 -- ── WebSocket ──────────────────────────────────────────────────────────────
@@ -210,6 +224,13 @@ local function runPolling(session, holdSeconds)
     function mine.send(frame)
         if #waiting >= MAX_WAITING_FRAMES then table.remove(waiting, 1) end
         waiting[#waiting + 1] = frame
+    end
+    function mine.unsent()
+        local chat = {}
+        for _, frame in ipairs(waiting) do
+            if string.StartsWith(frame.type, "bridge.") then chat[#chat + 1] = frame end
+        end
+        return chat
     end
     function mine.close()
         timer.Remove("heimdall.send")

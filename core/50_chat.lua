@@ -49,13 +49,28 @@ end
 
 -- ── Out of the game ────────────────────────────────────────────────────────
 
--- Fired after every addon has had its say, with the text players actually see,
--- and not at all for a line that was blocked.
+-- Whether the game hides this line from anyone: gamemodes do that for chat between
+-- nearby players, and for the dead talking among themselves.
+local function everyoneSees(speaker, text)
+    for _, listener in ipairs(player.GetAll()) do
+        if listener ~= speaker and not listener:IsBot()
+            and hook.Run("PlayerCanSeePlayersChat", text, false, listener, speaker) == false then
+            return false
+        end
+    end
+    return true
+end
+
+-- Fired after every addon has had its say, with the final text, and not at all for
+-- a line that was blocked.
 gameevent.Listen("player_say")
 hook.Add("player_say", "heimdall.chat", function(data)
     if DarkRP or data.teamonly == true or data.teamonly == 1 then return end
     if COMMAND_PREFIXES[string.sub(data.text, 1, 1)] then return end
-    relay(Player(data.userid), data.text)
+    local ply = Player(data.userid)
+    if not IsValid(ply) then return end
+    if not core.settings.relayLocalChat and not everyoneSees(ply, data.text) then return end
+    relay(ply, data.text)
 end)
 
 -- DarkRP does its own chat. What everyone can read is out of character: "//",

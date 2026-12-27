@@ -45,9 +45,9 @@ The server keeps its key in `garrysmod/data/heimdall/server.json`. Do not share 
   sets `sv_hibernate_think 1` to keep it connected.
 - Lines starting with `!`, `/` or `@` are commands or admin chat, and stay in the game. So
   does team chat.
-- On DarkRP, out of character chat (`//`, `/ooc` and `/a`) is relayed. Ordinary chat only
-  reaches players nearby, so relaying it is off until it is turned on for the server on the
-  dashboard.
+- Only chat that every player can read is relayed. On DarkRP that is out of character chat
+  (`//`, `/ooc` and `/a`), and in Trouble in Terrorist Town it leaves out the dead. The rest
+  is off until it is turned on for the server on the dashboard.
 - The GitHub version checks each update against a hash it gets from Heimdall, and goes back
   to the version it came with if an update does not start or cannot connect.
 

@@ -17,11 +17,14 @@ local BUNDLED = "heimdall_github/core.lua"
 local MAX_BYTES = 512 * 1024
 -- Starts a downloaded core gets to connect before the one that came with the addon is tried.
 local MAX_STARTS = 3
+-- How often the other core has to connect where this one could not, before this one is
+-- given up. Once can be a coincidence: the bot was down and is back.
+local MAX_FALLBACKS = 2
 
 local autoUpdate = CreateConVar("heimdall_autoupdate", "1", FCVAR_ARCHIVE,
     "Download new versions of Heimdall. 0 only says when there is one.")
 
--- { sha256, version, starts, works, bad }. `bad` is the hash of a core that did not work.
+-- { sha256, version, starts, works, fallbacks, bad }. `bad` is the hash of a core that did not work.
 local meta = util.JSONToTable(file.Read(META, "DATA") or "") or {}
 
 local function saveMeta()
@@ -87,9 +90,12 @@ function Heimdall.onConnected()
         saveMeta()
     elseif fellBack then
         fellBack = false
-        meta.bad = meta.sha256
+        meta.fallbacks = (meta.fallbacks or 0) + 1
+        if meta.fallbacks >= MAX_FALLBACKS then
+            meta.bad = meta.sha256
+            core.log("Version %s could not connect and this one can, so it stays in use.", tostring(meta.version))
+        end
         saveMeta()
-        core.log("Version %s could not connect and this one can, so it stays in use.", tostring(meta.version))
     end
 end
 
@@ -103,7 +109,10 @@ function Heimdall.onNewVersion(latest)
     if source.sha256 == meta.bad then return end
 
     local ready = "Version " .. latest.version .. " is ready and runs from the next map change or restart."
-    if source.sha256 == meta.sha256 then return core.setNotice(ready) end
+    -- The hash of the file itself, because one that was damaged since has to come again.
+    if source.sha256 == meta.sha256 and util.SHA256(file.Read(CODE, "DATA") or "") == source.sha256 then
+        return core.setNotice(ready)
+    end
     if not autoUpdate:GetBool() then
         return core.setNotice("Version " .. latest.version .. " is out. This server runs " .. core.version
             .. ". Set heimdall_autoupdate to 1 to get it.")
