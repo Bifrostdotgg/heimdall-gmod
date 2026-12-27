@@ -9,7 +9,7 @@ local core = {
     build = Heimdall.build,
     -- What to do with each kind of frame the bot sends: core.on[type](payload, frame)
     on = {},
-    settings = { relayLocalChat = false },
+    settings = { relayLocalChat = false, roleSync = false },
     -- Bots are left out of everything. The tests turn this on.
     includeBots = false,
 }
@@ -35,6 +35,12 @@ end
 
 function core.isPlayer(ply)
     return IsValid(ply) and ply:IsPlayer() and (core.includeBots or not ply:IsBot())
+end
+
+function core.playerBySteamId(steamId)
+    for _, ply in ipairs(player.GetAll()) do
+        if core.isPlayer(ply) and ply:SteamID64() == steamId then return ply end
+    end
 end
 
 function core.players()

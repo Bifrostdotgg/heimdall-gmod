@@ -40,10 +40,11 @@ function core.transport()
     return link and link.kind or nil
 end
 
-function core.send(kind, payload)
+-- `answerTo` is the id of the bot's frame that this one answers.
+function core.send(kind, payload, answerTo)
     if not link then return false end
     frameId = frameId + 1
-    link.send({ id = tostring(frameId), type = kind, payload = payload })
+    link.send({ id = answerTo or tostring(frameId), type = kind, payload = payload })
     return true
 end
 
@@ -104,7 +105,7 @@ local function use(newLink)
     core.send("identify", core.identity())
     -- Moving from polling to a WebSocket: what polling had not sent yet goes the new way.
     if old and old.unsent then
-        for _, frame in ipairs(old.unsent()) do core.send(frame.type, frame.payload) end
+        for _, frame in ipairs(old.unsent()) do core.send(frame.type, frame.payload, frame.id) end
     end
     -- Connected but never answered relays nothing, so start over.
     timer.Create("heimdall.answer", ANSWER_SECONDS, 1, function()
@@ -226,11 +227,15 @@ local function runPolling(session, holdSeconds)
         waiting[#waiting + 1] = frame
     end
     function mine.unsent()
-        local chat = {}
+        local kept = {}
         for _, frame in ipairs(waiting) do
-            if string.StartsWith(frame.type, "bridge.") then chat[#chat + 1] = frame end
+            -- The rest is about the server as it is now, and is sent again on connecting.
+            if string.match(frame.type, "^bridge%.") or string.match(frame.type, "^data%.")
+                or frame.type == "link.request" then
+                kept[#kept + 1] = frame
+            end
         end
-        return chat
+        return kept
     end
     function mine.close()
         timer.Remove("heimdall.send")

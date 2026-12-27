@@ -2,9 +2,12 @@
 
 local core = Heimdall.core
 
+-- The bot sends every setting on connecting, and after that only what changed.
 local function apply(settings)
     if not istable(settings) then return end
-    core.settings.relayLocalChat = settings.relayLocalChat == true
+    for name in pairs(core.settings) do
+        if isbool(settings[name]) then core.settings[name] = settings[name] end
+    end
 end
 core.on.settings = apply
 

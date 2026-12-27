@@ -41,6 +41,18 @@ function commands.status()
     if core.lastError then core.log("Last problem: %s", core.lastError) end
 end
 
+-- Runs what addons do on HeimdallReady again, so a change to one shows up without a restart.
+function commands.addons()
+    core.ready()
+    local found = core.registered()
+    for _, panel in ipairs(found.panels) do core.log("Panel: %s (%s)", panel.key, panel.label) end
+    for _, event in ipairs(found.events) do
+        core.log("Event: %s (%s) with %s", event.key, event.label,
+            #event.fields > 0 and table.concat(event.fields, ", ") or "no fields")
+    end
+    if #found.panels + #found.events == 0 then core.log("No addon has registered anything.") end
+end
+
 function commands.reconnect()
     if not core.server then return core.log("This server is not set up yet.") end
     core.reconnect()
@@ -59,7 +71,7 @@ concommand.Add("heimdall", function(ply, _, args)
     end
     local command = commands[string.lower(args[1] or "")]
     if command then return command(args[2]) end
-    core.log("Commands: heimdall setup CODE, heimdall status, heimdall reconnect, heimdall forget")
+    core.log("Commands: heimdall setup CODE, heimdall status, heimdall addons, heimdall reconnect, heimdall forget")
 end, function(_, typed)
     typed = string.lower(string.Trim(typed))
     local found = {}
@@ -71,6 +83,7 @@ end)
 
 -- HTTP does not work until the server has started ticking.
 timer.Create("heimdall.start", 1, 1, function()
+    core.ready()
     if core.loadServer() then return core.reconnect() end
     core.log("Not set up yet. Get a code on the Heimdall dashboard, under Garry's Mod, and run: heimdall setup CODE")
 end)

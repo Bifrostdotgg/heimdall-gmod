@@ -32,7 +32,7 @@ end
 function core.identity()
     return {
         protocol = 1,
-        capabilities = { "bridge@1" },
+        capabilities = { "bridge@1", "link@1", "roles@1", "data@1" },
         addonVersion = core.version,
         build = core.build,
         hasSocketModule = core.hasSocketModule,

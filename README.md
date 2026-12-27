@@ -7,6 +7,10 @@ Connects a Garry's Mod server to [Heimdall](https://heimdall.gg), a Discord bot.
 - Joins, leaves and deaths in Discord.
 - A status card in Discord with the map, gamemode and players, and a message when the
   server goes offline.
+- Players link their Steam account to Discord with `!link`.
+- Discord roles and in-game groups follow each other. Works with ULX, SAM, FAdmin and other
+  admin mods that use CAMI.
+- Other addons can share data with Discord. See [For developers](#for-developers).
 
 ## Install
 
@@ -36,8 +40,10 @@ The server keeps its key in `garrysmod/data/heimdall/server.json`. Do not share 
 |---|---|
 | `heimdall status` | Whether it is connected, and how |
 | `heimdall reconnect` | Connect again now |
+| `heimdall addons` | What other addons have registered. Also runs `HeimdallReady` again |
 | `heimdall forget` | Delete this server's key |
 | `heimdall_autoupdate 0` | GitHub version: say when an update is out instead of installing it |
+| `heimdall_link_command link` | The chat command for linking, without the `!`. Empty turns it off |
 
 ## Good to know
 
@@ -50,6 +56,53 @@ The server keeps its key in `garrysmod/data/heimdall/server.json`. Do not share 
   is off until it is turned on for the server on the dashboard.
 - The GitHub version checks each update against a hash it gets from Heimdall, and goes back
   to the version it came with if an update does not start or cannot connect.
+
+## For developers
+
+Other addons can answer questions from Discord, and say when something happens. All of it is
+on the server; nothing is sent to players.
+
+```lua
+hook.Add("HeimdallReady", "MyServer", function()
+  -- Answers "show this player's inventory" from Discord
+  Heimdall.RegisterData("inventory", {
+    label = "Inventory",
+    fetch = function(steamid64, done)
+      done({ { label = "Crates", value = 12 }, { label = "Knives", value = 2 } })
+    end,
+  })
+
+  -- Announces something that just happened
+  Heimdall.RegisterEvent("unbox", { label = "Unboxes", fields = { "item", "rarity" } })
+end)
+
+-- Called from the unbox addon
+if Heimdall then
+  Heimdall.Emit("unbox", ply, { item = "Karambit", rarity = "Legendary" })
+end
+```
+
+`HeimdallReady` runs once, a second after the server's first tick, when every addon has
+loaded. After changing a file, run `heimdall addons` to run it again.
+
+**`Heimdall.RegisterData(name, { label, fetch })`** adds a panel to `/gmod data` in Discord.
+
+- `fetch(steamid64, done)` is given a SteamID64 as text. The player may be offline, so read
+  from the database rather than from the player.
+- Call `done(rows)` once, now or later. Each row is `{ label = ..., value = ... }`, and 25 are
+  shown. If there is nothing to show because something is wrong, call `done(nil, "why")`.
+- Discord shows an error if `done` is not called within 10 seconds.
+- Never build a query by joining `steamid64` into it. Use a prepared query, or `sql.SQLStr`.
+
+**`Heimdall.RegisterEvent(name, { label, fields })`** adds an event. Which channel it is posted
+in, and the message, are chosen on the dashboard. `player`, `member` and `server` are filled
+in for every event, so a field cannot have those names.
+
+**`Heimdall.Emit(name, ply, values)`** says that an event happened to a player. It returns
+`false` if it was not accepted. Events wait up to a minute for the connection. After that they
+are left out, and so are the oldest when more than 100 are waiting.
+
+Names are lower case letters, digits and `_`, at most 32.
 
 ## Building
 

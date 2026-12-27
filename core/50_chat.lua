@@ -170,6 +170,11 @@ function core.tell(line, ply)
     if ply then net.Send(ply) else net.Broadcast() end
 end
 
+core.on.tell = function(payload)
+    local ply = core.playerBySteamId(payload.steamId)
+    if ply and isstring(payload.text) then core.tell(payload.text, ply) end
+end
+
 core.on["bridge.discord"] = function(payload)
     if not istable(payload.messages) then return end
     for _, message in ipairs(payload.messages) do
