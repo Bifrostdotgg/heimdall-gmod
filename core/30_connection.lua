@@ -231,7 +231,7 @@ local function runPolling(session, holdSeconds)
         for _, frame in ipairs(waiting) do
             -- The rest is about the server as it is now, and is sent again on connecting.
             if string.match(frame.type, "^bridge%.") or string.match(frame.type, "^data%.")
-                or frame.type == "link.request" then
+                or frame.type == "link.request" or frame.type == "join.refused" or frame.type == "join.here" then
                 kept[#kept + 1] = frame
             end
         end

@@ -15,6 +15,10 @@ Connects a Garry's Mod server to [Heimdall](https://heimdall.gg), a Discord bot.
 - The ban message says where to appeal, and an accepted appeal unbans the player.
 - Admins are told when someone plays on a copy of the game that a banned account owns. It can
   be set to kick them instead.
+- Can be set to let only linked members join, or only those with a role. Someone who is not
+  linked gets a code in the message that turns them away.
+- Staff can run console commands from the dashboard, once the owner has allowed that in the
+  server's own console.
 - The bans of ULX or FAdmin and those of Heimdall can be kept the same. Off until it is turned
   on for the server on the dashboard, which first shows what would be copied.
 - Other addons can share data with Discord. See [For developers](#for-developers).
@@ -48,6 +52,8 @@ The server keeps its key in `garrysmod/data/heimdall/server.json`. Do not share 
 | `heimdall status` | Whether it is connected, and how |
 | `heimdall reconnect` | Connect again now |
 | `heimdall addons` | What other addons have registered. Also runs `HeimdallReady` again |
+| `heimdall whitelist off` | Let everyone join, whatever the dashboard says. `on` undoes it |
+| `heimdall console on` | Let staff run console commands from the dashboard. `off` undoes it |
 | `heimdall forget` | Delete this server's key |
 | `heimdall_autoupdate 0` | GitHub version: say when an update is out instead of installing it |
 | `heimdall_link_command link` | The chat command for linking, without the `!`. Empty turns it off |
@@ -67,6 +73,11 @@ The server keeps its key in `garrysmod/data/heimdall/server.json`. Do not share 
   cannot be reached. `heimdall forget` deletes that copy.
 - While its bans are kept the same, a ban that goes missing from the admin mod is put back:
   only an unban lifts one. A server that loses its database does not unban everyone.
+- The server also keeps its own list of who is linked, so "only linked members can join" holds
+  while Heimdall cannot be reached. New players cannot get a code in that time.
+- `heimdall console on` gives everyone with the "Send Console Commands" permission in Discord
+  the same power as the server's console. Garry's Mod itself still blocks a few commands, such
+  as `quit` and `exec`.
 - The GitHub version checks each update against a hash it gets from Heimdall, and goes back
   to the version it came with if an update does not start or cannot connect.
 

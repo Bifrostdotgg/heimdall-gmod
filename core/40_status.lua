@@ -32,7 +32,7 @@ end
 function core.identity()
     return {
         protocol = 1,
-        capabilities = { "bridge@1", "link@1", "roles@1", "data@1", "punish@1" },
+        capabilities = { "bridge@1", "link@1", "roles@1", "data@1", "punish@1", "join@1", "console@1" },
         addonVersion = core.version,
         build = core.build,
         hasSocketModule = core.hasSocketModule,
@@ -41,6 +41,7 @@ function core.identity()
         darkRP = DarkRP ~= nil,
         adminMod = core.adminMod(),
         status = core.status(),
+        switches = core.switches,
     }
 end
 

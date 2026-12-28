@@ -9,7 +9,13 @@ local core = {
     build = Heimdall.build,
     -- What to do with each kind of frame the bot sends: core.on[type](payload, frame)
     on = {},
-    settings = { relayLocalChat = false, roleSync = false, banSync = false, kickSecondAccounts = false },
+    -- Set on the dashboard. joinRole is the id of a Discord role, or "".
+    settings = {
+        relayLocalChat = false, roleSync = false, banSync = false, kickSecondAccounts = false,
+        linkedOnly = false, joinRole = "", joinInvite = "",
+    },
+    -- Set in this server's own console, and only reported to the bot.
+    switches = { console = false, joinOff = false },
     -- Bots are left out of everything. The tests turn this on.
     includeBots = false,
 }

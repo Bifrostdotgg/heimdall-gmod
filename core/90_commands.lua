@@ -64,6 +64,31 @@ function commands.forget()
     core.log("This server's key was deleted. Remove the server on the dashboard as well.")
 end
 
+local function onOrOff(name, now, set)
+    return function(typed)
+        typed = string.lower(typed or "")
+        if typed ~= "on" and typed ~= "off" then
+            return core.log("Usage: heimdall %s on, or heimdall %s off. It is %s now.", name, name, now() and "on" or "off")
+        end
+        set(typed == "on")
+    end
+end
+
+commands.console = onOrOff("console", function() return core.switches.console end, function(on)
+    if on and not core.server then return core.log("This server is not set up yet.") end
+    core.setSwitch("console", on)
+    core.log(on and "Staff with the \"Send Console Commands\" permission on the Heimdall dashboard can now run any command here."
+        or "The Heimdall dashboard cannot run commands here any more.")
+end)
+
+-- For an owner who locked themselves out. It wins over the dashboard until it is on again.
+commands.whitelist = onOrOff("whitelist", core.isLinkedOnly, function(on)
+    core.setSwitch("joinOff", not on)
+    if not on then return core.log("Everyone can join, whatever the dashboard says. To undo this: heimdall whitelist on") end
+    core.log(core.settings.linkedOnly and "Only linked members can join."
+        or "The dashboard decides who can join. Everyone can right now.")
+end)
+
 concommand.Add("heimdall", function(ply, _, args)
     -- The console only: a setup code decides which Discord server sees the chat here.
     if IsValid(ply) then
@@ -71,7 +96,8 @@ concommand.Add("heimdall", function(ply, _, args)
     end
     local command = commands[string.lower(args[1] or "")]
     if command then return command(args[2]) end
-    core.log("Commands: heimdall setup CODE, heimdall status, heimdall addons, heimdall reconnect, heimdall forget")
+    core.log("Commands: heimdall setup CODE, heimdall status, heimdall addons, heimdall reconnect, heimdall forget, "
+        .. "heimdall whitelist on/off, heimdall console on/off")
 end, function(_, typed)
     typed = string.lower(string.Trim(typed))
     local found = {}

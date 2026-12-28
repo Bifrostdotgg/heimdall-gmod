@@ -5,8 +5,8 @@ local core = Heimdall.core
 -- The bot sends every setting on connecting, and after that only what changed.
 local function apply(settings)
     if not istable(settings) then return end
-    for name in pairs(core.settings) do
-        if isbool(settings[name]) then core.settings[name] = settings[name] end
+    for name, value in pairs(core.settings) do
+        if type(settings[name]) == type(value) then core.settings[name] = settings[name] end
     end
     core.announce("HeimdallSettings")
 end
