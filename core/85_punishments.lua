@@ -70,7 +70,7 @@ local function timeLeft(expires)
     local left = math.max(expires - os.time(), 1)
     local step = left > 86400 and 3600 or left > 60 and 60 or 1
     -- Less a moment, as the bot's clock and this one are never quite the same.
-    left = math.max(math.ceil((left - 5) / step), 1) * step
+    left = math.max(math.ceil((left - (step > 1 and 5 or 0)) / step), 1) * step
     local parts = {}
     for _, unit in ipairs(UNITS) do
         local count = math.floor(left / unit[2])
