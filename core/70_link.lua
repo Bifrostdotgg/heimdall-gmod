@@ -13,10 +13,14 @@ local function tell(ply, text)
     core.tell("\0015865F2[Discord] \001FFFFFF" .. text, ply)
 end
 
-hook.Add("PlayerSay", "heimdall.link", function(ply, text)
+function core.isLinkCommand(text)
     local typed = string.lower(string.Trim(text))
     local wanted = string.lower(command:GetString())
-    if wanted == "" or (typed ~= "!" .. wanted and typed ~= "/" .. wanted) then return end
+    return wanted ~= "" and (typed == "!" .. wanted or typed == "/" .. wanted)
+end
+
+hook.Add("PlayerSay", "heimdall.link", function(ply, text)
+    if not core.isLinkCommand(text) then return end
     if not core.isPlayer(ply) then return end
     if core.state ~= "online" then
         tell(ply, "Discord is not connected right now. Try again in a few minutes.")

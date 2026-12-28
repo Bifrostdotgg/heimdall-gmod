@@ -10,6 +10,8 @@ Connects a Garry's Mod server to [Heimdall](https://heimdall.gg), a Discord bot.
 - Players link their Steam account to Discord with `!link`.
 - Discord roles and in-game groups follow each other. Works with ULX, SAM, FAdmin and other
   admin mods that use CAMI.
+- Bans, kicks, warnings, and mutes for text and voice, given in Discord or on the dashboard.
+  Works without an admin mod.
 - Other addons can share data with Discord. See [For developers](#for-developers).
 
 ## Install
@@ -54,6 +56,8 @@ The server keeps its key in `garrysmod/data/heimdall/server.json`. Do not share 
 - Only chat that every player can read is relayed. On DarkRP that is out of character chat
   (`//`, `/ooc` and `/a`), and in Trouble in Terrorist Town it leaves out the dead. The rest
   is off until it is turned on for the server on the dashboard.
+- The server keeps its own copy of the bans and mutes, so they also count while Heimdall
+  cannot be reached. `heimdall forget` deletes that copy.
 - The GitHub version checks each update against a hash it gets from Heimdall, and goes back
   to the version it came with if an update does not start or cannot connect.
 
