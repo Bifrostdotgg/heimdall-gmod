@@ -43,7 +43,7 @@ end
 local function changed()
     timer.Create("heimdall.registry", 3, 1, sendRegistry)
 end
-hook.Add("HeimdallConnected", "heimdall.data", changed)
+core.listen("HeimdallConnected", changed)
 
 -- Groups made since are added to the choices on the dashboard.
 local lastGroups = ""
@@ -106,7 +106,7 @@ function Heimdall.RegisterEvent(key, options)
 end
 
 function core.ready()
-    hook.Run("HeimdallReady")
+    core.announce("HeimdallReady")
 end
 
 -- ── Panels ─────────────────────────────────────────────────────────────────

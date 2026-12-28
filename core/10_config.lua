@@ -31,7 +31,7 @@ end
 function core.saveServer(server)
     local before = core.server
     core.server = server
-    if before and not (server and server.guildId == before.guildId) then hook.Run("HeimdallServerChanged") end
+    if before and not (server and server.guildId == before.guildId) then core.announce("HeimdallServerChanged") end
     if server then
         file.Write(SERVER_FILE, core.toJSON(server))
     else

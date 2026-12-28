@@ -66,7 +66,7 @@ end)
 
 -- Changes made while the connection was down are not known to the bot, so on
 -- connecting everyone is reported.
-hook.Add("HeimdallConnected", "heimdall.roles", function() reported = {} end)
+core.listen("HeimdallConnected", function() reported = {} end)
 
 core.on["roles.check"] = function(payload)
     if not istable(payload.steamIds) then

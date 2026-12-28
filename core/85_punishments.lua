@@ -21,7 +21,7 @@ local FIRST = HOOK_HIGH
 -- ── The copy ───────────────────────────────────────────────────────────────
 
 -- "?" is replaced by the next value. Returns rows, or nil for none, and whether it worked.
-local function query(text, ...)
+function core.query(text, ...)
     local values, n = { ... }, 0
     text = string.gsub(text, "%?", function()
         n = n + 1
@@ -35,9 +35,10 @@ local function query(text, ...)
     end
     return rows, true
 end
+local query = core.query
 
 query([[CREATE TABLE IF NOT EXISTS heimdall_punishments (
-    id TEXT PRIMARY KEY, steamid TEXT NOT NULL, type TEXT NOT NULL, reason TEXT NOT NULL,
+    id TEXT PRIMARY KEY, steamid TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, reason TEXT NOT NULL,
     expires INTEGER NOT NULL, round INTEGER NOT NULL)]])
 query("CREATE INDEX IF NOT EXISTS heimdall_punishments_player ON heimdall_punishments (steamid)")
 query("CREATE TABLE IF NOT EXISTS heimdall_punishments_sync (one INTEGER PRIMARY KEY, cursor TEXT NOT NULL, round INTEGER NOT NULL)")
@@ -55,6 +56,21 @@ function core.punishment(steamId, kind)
         WHERE steamid = ? AND type = ? AND (expires = 0 OR expires > ?)
         ORDER BY expires = 0 DESC, expires DESC LIMIT 1]], steamId, kind, os.time())
     return rows and { reason = rows[1].reason, expires = tonumber(rows[1].expires) } or nil
+end
+
+-- Every ban in force, by SteamID64. The longest, when a player has more.
+function core.bans()
+    local bans = {}
+    for _, row in ipairs(query([[SELECT id, steamid, name, reason, expires FROM heimdall_punishments
+        WHERE type = 'ban' AND (expires = 0 OR expires > ?) ORDER BY expires = 0, expires]], os.time()) or {}) do
+        bans[row.steamid] = { id = row.id, name = row.name, reason = row.reason, expires = tonumber(row.expires) }
+    end
+    return bans
+end
+
+-- For a player who was unbanned in game: the bot hears of it next, and may be offline.
+function core.forgetBan(steamId)
+    query("DELETE FROM heimdall_punishments WHERE steamid = ? AND type = 'ban'", steamId)
 end
 
 -- ── What players are told ──────────────────────────────────────────────────
@@ -240,7 +256,7 @@ hook.Add("PlayerInitialSpawn", "heimdall.punishments", function(ply)
     end)
 end)
 
-hook.Add("HeimdallServerChanged", "heimdall.punishments", function()
+core.listen("HeimdallServerChanged", function()
     -- They belong to the Discord server this one was connected to.
     query("DELETE FROM heimdall_punishments")
     query("DELETE FROM heimdall_punishments_sync")
@@ -256,6 +272,8 @@ end)
 -- ── Keeping up with the bot ────────────────────────────────────────────────
 
 local pulling, again, failures = false, false, 0
+-- When the first page of what is being read now was asked for.
+local began
 local pull
 
 local function retry()
@@ -270,17 +288,18 @@ function pull()
         again = true
         return
     end
-    pulling, again = true, false
+    pulling, again, began = true, false, began or SysTime()
     timer.Create("heimdall.punishments.answer", ANSWER_SECONDS, 1, retry)
     core.send("punish.pull", { cursor = cursor })
 end
+core.pullPunishments = pull
 
 local function store(payload, newRound)
     for _, row in ipairs(payload.rows) do
         local ok
         if row.on == true then
-            _, ok = query("REPLACE INTO heimdall_punishments (id, steamid, type, reason, expires, round) VALUES (?, ?, ?, ?, ?, ?)",
-                row.id, row.steamId, row.type, row.reason or "", row.expiresAt or 0, newRound)
+            _, ok = query("REPLACE INTO heimdall_punishments (id, steamid, type, name, reason, expires, round) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                row.id, row.steamId, row.type, row.name or "", row.reason or "", row.expiresAt or 0, newRound)
         else
             _, ok = query("DELETE FROM heimdall_punishments WHERE id = ?", row.id)
         end
@@ -319,15 +338,20 @@ core.on["punish.page"] = function(payload)
         if (complete or concerned[ply:SteamID64()]) and not kickIfBanned(ply) and complete then applyMutes(ply) end
     end
 
+    if complete then
+        local since = began
+        began = nil
+        core.announce("HeimdallPunishmentsRead", since)
+    end
     if not complete or again then timer.Create("heimdall.punishments.next", PAGE_GAP_SECONDS, 1, pull) end
 end
 
 core.on["punish.changed"] = function() timer.Create("heimdall.punishments.changed", 0.3, 1, pull) end
 timer.Create("heimdall.punishments", PULL_SECONDS, 0, pull)
 
-hook.Add("HeimdallConnected", "heimdall.punishments", function(payload)
+core.listen("HeimdallConnected", function(payload)
     enabled = istable(payload.accepted) and table.HasValue(payload.accepted, "punish@1")
-    pulling, failures = false, 0
+    pulling, failures, began = false, 0, nil
     pull()
     here(core.players())
 end)

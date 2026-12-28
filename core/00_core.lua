@@ -9,7 +9,7 @@ local core = {
     build = Heimdall.build,
     -- What to do with each kind of frame the bot sends: core.on[type](payload, frame)
     on = {},
-    settings = { relayLocalChat = false, roleSync = false },
+    settings = { relayLocalChat = false, roleSync = false, banSync = false },
     -- Bots are left out of everything. The tests turn this on.
     includeBots = false,
 }
@@ -31,6 +31,20 @@ function core.try(what, fn, ...)
         return false
     end
     return true, unpack(results, 2, table.maxn(results))
+end
+
+-- What the parts of this addon tell each other, such as "HeimdallConnected". Other addons
+-- can use it as a hook, and one that breaks there must not take a part of this with it.
+local listeners = {}
+
+function core.listen(event, fn)
+    listeners[event] = listeners[event] or {}
+    table.insert(listeners[event], fn)
+end
+
+function core.announce(event, ...)
+    for _, fn in ipairs(listeners[event] or {}) do core.try(event, fn, ...) end
+    core.try(event .. " in another addon", hook.Run, event, ...)
 end
 
 function core.isPlayer(ply)

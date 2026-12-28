@@ -8,6 +8,7 @@ local function apply(settings)
     for name in pairs(core.settings) do
         if isbool(settings[name]) then core.settings[name] = settings[name] end
     end
+    core.announce("HeimdallSettings")
 end
 core.on.settings = apply
 
@@ -32,7 +33,7 @@ hook.Add("PlayerInitialSpawn", "heimdall.notice", function(ply)
     if core.notice then timer.Simple(10, function() tellOwner(ply) end) end
 end)
 
-hook.Add("HeimdallConnected", "heimdall.settings", function(payload)
+core.listen("HeimdallConnected", function(payload)
     apply(payload.settings)
     local latest = payload.latest
     if not istable(latest) or not core.isNewer(latest.version, core.version) then return end

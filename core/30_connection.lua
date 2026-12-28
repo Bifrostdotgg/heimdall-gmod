@@ -67,7 +67,7 @@ core.on.identify_ack = function(payload)
         link.kind == "websocket" and "WebSocket" or "long polling")
     -- The GitHub version hears it first: it decides whether this core stays.
     if Heimdall.onConnected then core.try("Connecting", Heimdall.onConnected) end
-    hook.Run("HeimdallConnected", payload)
+    core.announce("HeimdallConnected", payload)
 end
 
 local connect

@@ -39,6 +39,7 @@ function core.identity()
         os = system.IsWindows() and "windows" or "linux",
         arch = jit.arch,
         darkRP = DarkRP ~= nil,
+        adminMod = core.adminMod(),
         status = core.status(),
     }
 end
