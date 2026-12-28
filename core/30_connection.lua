@@ -63,6 +63,7 @@ core.on.identify_ack = function(payload)
     timer.Remove("heimdall.answer")
     core.state = "online"
     core.lastError = nil
+    core.keyRefused = false
     core.log("Connected as \"%s\" (%s).", tostring(payload.serverName),
         link.kind == "websocket" and "WebSocket" or "long polling")
     -- The GitHub version hears it first: it decides whether this core stays.
@@ -258,6 +259,9 @@ local function openPolling()
         if status == 200 and istable(answer.data) and isstring(answer.data.session) then
             return runPolling(answer.data.session, (tonumber(answer.data.holdMs) or 25000) / 1000)
         end
+        local code = istable(answer.error) and answer.error.code
+        if code == "SERVER_NOT_REGISTERED" then core.announce("HeimdallServerRemoved") end
+        core.keyRefused = status == 401
         if status == 401 or status == 403 then return retry(core.reason(status, answer), REFUSED_RETRY) end
         -- Neither way works, so the bot is down and the WebSocket is not to blame.
         if core.hasSocketModule then socketRetryAt, socketRetrySeconds = 0, FIRST_SOCKET_RETRY end

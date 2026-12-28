@@ -3,6 +3,7 @@
 
 local core = Heimdall.core
 
+-- The game silently skips a line of more than about 500.
 local MAX_LENGTH = 400
 
 -- What a line would run, one name for each command in it.
@@ -23,7 +24,7 @@ end
 local function run(payload)
     if not core.switches.console then return { error = "off" } end
     local line = payload.command
-    if not isstring(line) or line == "" or #line > MAX_LENGTH * 4 or string.find(line, "%c") then return { error = "blocked" } end
+    if not isstring(line) or line == "" or #line > MAX_LENGTH or string.find(line, "%c") then return { error = "blocked" } end
     for _, name in ipairs(namesIn(line)) do
         if IsConCommandBlocked(name) then return { error = "blocked" } end
     end

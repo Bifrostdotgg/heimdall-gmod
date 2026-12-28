@@ -41,7 +41,7 @@ function core.identity()
         darkRP = DarkRP ~= nil,
         adminMod = core.adminMod(),
         status = core.status(),
-        switches = core.switches,
+        switches = core.reportedSwitches(),
     }
 end
 

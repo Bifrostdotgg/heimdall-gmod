@@ -39,6 +39,11 @@ function core.isLinkedOnly()
     return core.settings.linkedOnly and not core.switches.joinOff
 end
 
+-- Until the first list is complete nobody would be on it, so everyone can join.
+function core.isJoinReady()
+    return list.role ~= nil
+end
+
 -- ── Who can join ───────────────────────────────────────────────────────────
 
 local spare = {}
@@ -88,25 +93,28 @@ local function refusal(steamId, name, ip)
     local row = rowOf(steamId)
     if row and row.ok then return nil end
     local online = core.state == "online"
-    -- In both cases the bot looks again, in case this list is behind.
-    if row then
+    local role = isstring(list.roleName) and list.roleName ~= "" and list.roleName or nil
+    -- Every time, the bot looks again too, in case this list is behind.
+    if row and not row.pass then
         if online then core.send("join.refused", { steamId = steamId, name = name }) end
-        local role = isstring(list.roleName) and list.roleName ~= "" and list.roleName or nil
         return "This Steam account is linked, but its Discord account "
             .. (role and ("needs the role \"" .. role .. "\" in ") or "is not in ") .. discord() .. "."
     end
     local code = online and codeFor(steamId, ip) or nil
     if online then core.send("join.refused", { steamId = steamId, name = name, code = code }) end
     askForCodes()
-    return "Only linked members can join this server.\n\n" .. (code
+    if core.keyRefused then
+        core.log("The bot does not accept this server's key, so nobody new can link. To let everyone join: heimdall whitelist off")
+    end
+    return "Only linked members" .. (role and (" with the role \"" .. role .. "\"") or "")
+        .. " can join this server.\n\n" .. (code
         and ("To link this Steam account, join " .. discord() .. "\nand type this there within 10 minutes:\n\n/gmod link " .. code
             .. "\n\nThen connect again.")
         or ("Linking is not possible right now. Join " .. discord() .. " and try again in a few minutes."))
 end
 
 hook.Add("CheckPassword", "heimdall.join", function(steamId, ip, _, _, name)
-    -- Until the first list is complete nobody would be on it.
-    if not core.isLinkedOnly() or not list.role then return end
+    if not core.isLinkedOnly() or not core.isJoinReady() then return end
     -- A banned player is told about the ban.
     if core.punishment(steamId, "ban") then return end
     local message = refusal(steamId, string.gsub(isstring(name) and name or "", "%c", ""), address(ip))
@@ -119,18 +127,29 @@ end)
 -- ── A player who used the code ─────────────────────────────────────────────
 
 -- They were let in on the word of their game. The bot links them once Steam has
--- confirmed who they are, and if they came from the address that got the code.
+-- confirmed who they are, and if they came from the address that got the very code
+-- that was used: anyone can ask for one under someone else's Steam ID.
 local waiting = {}
+local checkWaiting
+
+local function wait(ply)
+    waiting[ply] = SysTime()
+    timer.Create("heimdall.join.waiting", CHECK_SECONDS, 0, checkWaiting)
+end
 
 local function finish(ply)
     local steamId = ply:SteamID64()
-    local rows = query("SELECT ip FROM heimdall_join_codes WHERE steamid = ?", steamId)
+    local rows = query("SELECT code FROM heimdall_join_codes WHERE steamid = ? AND ip = ?",
+        steamId, address(ply:IPAddress()))
     local here = core.playerRef(ply)
-    here.sameAddress = rows ~= nil and rows[1].ip == address(ply:IPAddress())
-    core.whenReady(ply, function() core.send("join.here", here) end)
+    here.code = rows and rows[1].code or nil
+    core.whenReady(ply, function()
+        -- Not connected right now: later, then.
+        if core.state ~= "online" or not core.send("join.here", here) then wait(ply) end
+    end)
 end
 
-local function checkWaiting()
+function checkWaiting()
     for ply, since in pairs(waiting) do
         if not IsValid(ply) or SysTime() - since > GIVE_UP_SECONDS then
             waiting[ply] = nil
@@ -146,8 +165,7 @@ hook.Add("PlayerInitialSpawn", "heimdall.join", function(ply)
     if not core.isPlayer(ply) then return end
     local row = rowOf(ply:SteamID64())
     if not row or not row.pass then return end
-    waiting[ply] = SysTime()
-    timer.Create("heimdall.join.waiting", CHECK_SECONDS, 0, checkWaiting)
+    wait(ply)
 end)
 
 -- ── Keeping up with the bot ────────────────────────────────────────────────
@@ -186,6 +204,7 @@ function readFrom(after)
 end
 
 local function readAll()
+    askForCodes()
     round = (tonumber(list.round) or 0) + 1
     failures = 0
     timer.Remove("heimdall.join.next")
@@ -219,6 +238,7 @@ core.on["join.page"] = function(payload)
     list.role, list.round, list.readAt = core.settings.joinRole, round, os.time()
     list.discordName, list.roleName = payload.discordName, payload.roleName
     save()
+    core.reportSwitches()
 end
 
 core.on["join.set"] = function(payload)
@@ -244,6 +264,7 @@ core.listen("HeimdallSettings", function()
         -- Off: the bot says nothing about changes meanwhile, so what is here gets old.
         if not now.linkedOnly then list.role = nil end
         save()
+        core.reportSwitches()
         if roleChanged and now.linkedOnly and core.state == "online" then return readAll() end
     end
     keepUp()
@@ -254,8 +275,24 @@ core.listen("HeimdallConnected", function()
     wanted, spare, asked = nil, {}, 0
     timer.Remove("heimdall.join.answer")
     timer.Remove("heimdall.join.next")
-    timer.Simple(0, keepUp)
+    -- Whatever changed while this server was away. The list it has counts until then.
+    timer.Simple(0, function()
+        if core.state == "online" and core.settings.linkedOnly and wanted == nil then readAll() end
+    end)
 end)
+
+-- Removed on the dashboard. Nobody could be linked any more, so everyone can join.
+local function removed()
+    if not core.settings.linkedOnly then return end
+    core.settings.linkedOnly = false
+    core.log("This server was removed on the Heimdall dashboard, so everyone can join.")
+    core.announce("HeimdallSettings")
+end
+core.listen("HeimdallServerRemoved", removed)
+core.on.removed = function(_, frame)
+    removed()
+    core.send("removed.ok", {}, frame.id)
+end
 
 core.listen("HeimdallServerChanged", function()
     query("DELETE FROM heimdall_join")
