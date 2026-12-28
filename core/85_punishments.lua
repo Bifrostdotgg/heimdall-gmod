@@ -99,7 +99,7 @@ local function timeLeft(expires)
 end
 
 -- Short, because the player has to type it: the game closes the message with nothing to click.
-function core.appealLine(ban)
+local function appealLine(ban)
     if appeals == "" or ban.code == "" then return "" end
     return "\n\nAppeal this ban at:\n" .. string.gsub(appeals, "^https://", "") .. "/" .. ban.code
 end
@@ -107,7 +107,7 @@ end
 local function banMessage(ban)
     return "You are banned from this server." .. because(ban.reason)
         .. "\n" .. (ban.expires == 0 and "This ban is permanent." or ("Time left: " .. timeLeft(ban.expires)))
-        .. core.appealLine(ban)
+        .. appealLine(ban)
 end
 
 local function tell(ply, colour, text, reason)
@@ -151,12 +151,13 @@ local function sayMuted(ply, kind, mute)
     tell(ply, "FFB347", MUTES[kind].on .. length, mute.reason)
 end
 
--- Whether the player can read chat by now: at once, or when they have loaded.
-local function whenReady(ply, fn)
+-- Runs fn when the player can read chat: at once, or when they have loaded.
+function core.whenReady(ply, fn)
     local wait = READ_SECONDS - (SysTime() - (spawnedAt[ply] or 0))
     if wait <= 0 then return fn() end
     timer.Simple(wait, function() if IsValid(ply) then fn() end end)
 end
+local whenReady = core.whenReady
 
 local function applyMutes(ply)
     for kind, words in pairs(MUTES) do

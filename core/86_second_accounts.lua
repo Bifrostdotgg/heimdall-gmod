@@ -5,24 +5,33 @@
 
 local core = Heimdall.core
 
+local STATE = "second_accounts"
 local CHECK_SECONDS = 2
 -- Steam confirms who someone is, and whose game they play, some seconds after they join.
 local GIVE_UP_SECONDS = 180
 
 -- Players Steam has not confirmed yet, and since when. The rest are in confirmed.
 local waiting, confirmed = {}, {}
--- Players whose admins were told, and those the bot heard of.
+-- For each of these players the admins who were told, and whether the bot was.
 local told, noted = {}, {}
+-- Kept, for a server that starts while the bot is offline.
+core.settings.kickSecondAccounts = core.readState(STATE).kick == true
 
 local function tellAdmins(about, ownerId, ban)
+    if not told[about] then
+        told[about] = {}
+        core.log("%s (%s) plays on a copy of the game that belongs to a banned account, %s.",
+            about:Nick(), about:SteamID64(), ownerId)
+    end
     local line = "\001FFB347" .. string.gsub(about:Nick(), "%c", "")
         .. "\001FFFFFF plays on a copy of the game that belongs to a banned account, " .. ownerId .. "."
         .. (ban.reason ~= "" and (" Reason of the ban: " .. ban.reason) or "")
     for _, ply in ipairs(core.players()) do
-        if ply ~= about and ply:IsAdmin() then core.tell(line, ply) end
+        if ply ~= about and ply:IsAdmin() and not told[about][ply] then
+            told[about][ply] = true
+            core.whenReady(ply, function() if IsValid(about) then core.tell(line, ply) end end)
+        end
     end
-    core.log("%s (%s) plays on a copy of the game that belongs to a banned account, %s.",
-        about:Nick(), about:SteamID64(), ownerId)
 end
 
 local function check(ply)
@@ -39,10 +48,9 @@ local function check(ply)
         core.send("punish.second", seen)
     end
     if kick then
-        ply:Kick("The Steam account that owns this copy of Garry's Mod is banned from this server."
-            .. core.appealLine(ban))
-    elseif not told[ply] then
-        told[ply] = true
+        -- Without the code of the ban: it shows whose ban it is, and this may be someone else.
+        ply:Kick("The Steam account that owns this copy of Garry's Mod is banned from this server.")
+    else
         tellAdmins(ply, ownerId, ban)
     end
 end
@@ -54,14 +62,17 @@ local function checkAll()
 end
 
 local function checkWaiting()
+    local joined = false
     for ply, since in pairs(waiting) do
         if not IsValid(ply) or SysTime() - since > GIVE_UP_SECONDS then
             waiting[ply] = nil
         elseif ply:IsFullyAuthenticated() then
             waiting[ply], confirmed[ply] = nil, true
-            check(ply)
+            joined = true
         end
     end
+    -- Everyone, because who joined may be an admin who has not been told yet.
+    if joined then checkAll() end
     if next(waiting) == nil then timer.Remove("heimdall.second") end
 end
 
@@ -73,8 +84,23 @@ end)
 
 hook.Add("PlayerDisconnected", "heimdall.second", function(ply)
     waiting[ply], confirmed[ply], told[ply], noted[ply] = nil, nil, nil, nil
+    for _, admins in pairs(told) do admins[ply] = nil end
 end)
 
 -- Someone may have been banned while the other account was playing.
 core.listen("HeimdallPunishmentsRead", checkAll)
-core.listen("HeimdallSettings", checkAll)
+
+local saved = core.settings.kickSecondAccounts
+core.listen("HeimdallSettings", function()
+    local kick = core.settings.kickSecondAccounts
+    if kick ~= saved then
+        saved = kick
+        core.writeState(STATE, { kick = kick })
+    end
+    checkAll()
+end)
+
+core.listen("HeimdallServerChanged", function()
+    saved, core.settings.kickSecondAccounts = false, false
+    core.writeState(STATE, {})
+end)
