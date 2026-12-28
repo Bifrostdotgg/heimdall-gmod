@@ -8,6 +8,10 @@ local PULL_SECONDS = 300
 -- The bot allows 150 a minute.
 local PAGE_GAP_SECONDS = 0.5
 local ANSWER_SECONDS = 30
+-- After no answer or a database error. The last one repeats.
+local RETRY_SECONDS = { 5, 15, 60 }
+-- One that ran out is kept this long, in case this server's clock was only wrong.
+local KEEP_SECONDS = 86400
 -- A player who just joined is still loading and would miss a line in chat.
 local READ_SECONDS = 12
 local TELL_SECONDS = 3
@@ -53,13 +57,6 @@ function core.punishment(steamId, kind)
     return rows and { reason = rows[1].reason, expires = tonumber(rows[1].expires) } or nil
 end
 
-hook.Add("HeimdallServerChanged", "heimdall.punishments", function()
-    -- They belong to the Discord server this one was connected to.
-    query("DELETE FROM heimdall_punishments")
-    query("DELETE FROM heimdall_punishments_sync")
-    cursor, round = "", 0
-end)
-
 -- ── What players are told ──────────────────────────────────────────────────
 
 local function because(reason)
@@ -72,7 +69,8 @@ local UNITS = { { "day", 86400 }, { "hour", 3600 }, { "minute", 60 }, { "second"
 local function timeLeft(expires)
     local left = math.max(expires - os.time(), 1)
     local step = left > 86400 and 3600 or left > 60 and 60 or 1
-    left = math.ceil(left / step) * step
+    -- Less a moment, as the bot's clock and this one are never quite the same.
+    left = math.max(math.ceil((left - 5) / step), 1) * step
     local parts = {}
     for _, unit in ipairs(UNITS) do
         local count = math.floor(left / unit[2])
@@ -119,6 +117,10 @@ local function isMuted(kind, ply)
     return expires ~= nil and (expires == 0 or expires > os.time())
 end
 
+function core.isTextMuted(ply)
+    return isMuted("text_mute", ply)
+end
+
 local function sayMuted(ply, kind, mute)
     local length = mute.expires == 0 and "." or (" for " .. timeLeft(mute.expires) .. ".")
     tell(ply, "FFB347", MUTES[kind].on .. length, mute.reason)
@@ -144,15 +146,31 @@ local function applyMutes(ply)
     end
 end
 
+local function remind(ply)
+    if SysTime() - (toldAt[ply] or -TELL_SECONDS) < TELL_SECONDS then return end
+    toldAt[ply] = SysTime()
+    local mute = core.punishment(ply:SteamID64(), "text_mute")
+    if mute then sayMuted(ply, "text_mute", mute) end
+end
+
 hook.Add("PlayerSay", "heimdall.mutes", function(ply, text)
     -- Linking is how a player gets to appeal.
     if not isMuted("text_mute", ply) or core.isLinkCommand(text) then return end
-    if SysTime() - (toldAt[ply] or -TELL_SECONDS) >= TELL_SECONDS then
-        toldAt[ply] = SysTime()
-        local mute = core.punishment(ply:SteamID64(), "text_mute")
-        if mute then sayMuted(ply, "text_mute", mute) end
-    end
+    remind(ply)
     return ""
+end, FIRST)
+
+-- DarkRP's commands also run from the console, which PlayerSay never sees. These are
+-- the ones that say something to others.
+local TALKING = {}
+for _, command in ipairs({ "/", "a", "ooc", "advert", "broadcast", "channel", "cr", "g", "me", "pm", "radio", "w", "y" }) do
+    TALKING[command] = true
+end
+
+hook.Add("canChatCommand", "heimdall.mutes", function(ply, command)
+    if not isstring(command) or not TALKING[string.lower(command)] or not isMuted("text_mute", ply) then return end
+    remind(ply)
+    return false
 end, FIRST)
 
 -- For when another addon answered PlayerSay first.
@@ -222,6 +240,14 @@ hook.Add("PlayerInitialSpawn", "heimdall.punishments", function(ply)
     end)
 end)
 
+hook.Add("HeimdallServerChanged", "heimdall.punishments", function()
+    -- They belong to the Discord server this one was connected to.
+    query("DELETE FROM heimdall_punishments")
+    query("DELETE FROM heimdall_punishments_sync")
+    cursor, round = "", 0
+    for _, ply in ipairs(core.players()) do applyMutes(ply) end
+end)
+
 hook.Add("PlayerDisconnected", "heimdall.punishments", function(ply)
     spawnedAt[ply], toldAt[ply] = nil, nil
     for _, players in pairs(muted) do players[ply] = nil end
@@ -229,16 +255,23 @@ end)
 
 -- ── Keeping up with the bot ────────────────────────────────────────────────
 
-local pulling, again = false, false
+local pulling, again, failures = false, false, 0
+local pull
 
-local function pull()
+local function retry()
+    pulling = false
+    failures = math.min(failures + 1, #RETRY_SECONDS)
+    timer.Create("heimdall.punishments.next", RETRY_SECONDS[failures], 1, pull)
+end
+
+function pull()
     if not enabled or core.state ~= "online" then return end
     if pulling then
         again = true
         return
     end
     pulling, again = true, false
-    timer.Create("heimdall.punishments.answer", ANSWER_SECONDS, 1, function() pulling = false end)
+    timer.Create("heimdall.punishments.answer", ANSWER_SECONDS, 1, retry)
     core.send("punish.pull", { cursor = cursor })
 end
 
@@ -254,9 +287,9 @@ local function store(payload, newRound)
         if not ok then return false end
     end
     if payload.more ~= true then
-        -- Those that ran out go as well.
+        -- Those that ran out long ago go as well.
         local _, ok = query("DELETE FROM heimdall_punishments WHERE round < ? OR (expires > 0 AND expires <= ?)",
-            newRound, os.time())
+            newRound, os.time() - KEEP_SECONDS)
         if not ok then return false end
     end
     local _, ok = query("REPLACE INTO heimdall_punishments_sync (one, cursor, round) VALUES (1, ?, ?)",
@@ -274,10 +307,10 @@ core.on["punish.page"] = function(payload)
     sql.Begin()
     if not store(payload, newRound) then
         sql.Query("ROLLBACK")
-        return
+        return retry()
     end
     sql.Commit()
-    cursor, round = payload.cursor, newRound
+    cursor, round, failures = payload.cursor, newRound, 0
 
     local concerned = {}
     for _, row in ipairs(payload.rows) do concerned[row.steamId] = true end
@@ -294,7 +327,7 @@ timer.Create("heimdall.punishments", PULL_SECONDS, 0, pull)
 
 hook.Add("HeimdallConnected", "heimdall.punishments", function(payload)
     enabled = istable(payload.accepted) and table.HasValue(payload.accepted, "punish@1")
-    pulling = false
+    pulling, failures = false, 0
     pull()
     here(core.players())
 end)

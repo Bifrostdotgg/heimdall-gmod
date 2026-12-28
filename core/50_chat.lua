@@ -41,7 +41,7 @@ timer.Create("heimdall.chat", 0.25, 0, flush)
 
 local function relay(ply, text)
     text = string.Trim(text or "")
-    if text == "" or not core.isPlayer(ply) then return end
+    if text == "" or not core.isPlayer(ply) or core.isTextMuted(ply) then return end
     local line = core.playerRef(ply)
     line.msg = string.sub(text, 1, MAX_LINE)
     add(lines, line)
