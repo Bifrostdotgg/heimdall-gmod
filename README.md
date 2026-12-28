@@ -74,8 +74,9 @@ The server keeps its key in `garrysmod/data/heimdall/server.json`. Do not share 
 - While its bans are kept the same, a ban that goes missing from the admin mod is put back:
   only an unban lifts one. A server that loses its database does not unban everyone.
 - The server also keeps its own list of who is linked, so "only linked members can join" holds
-  while Heimdall cannot be reached. New players cannot get a code in that time. Removing the
-  server on the dashboard lets everyone join again.
+  while Heimdall cannot be reached. New players cannot get a code in that time. After
+  removing the server on the dashboard, everyone can join again. If the server was offline at
+  that moment, run `heimdall whitelist off` as well.
 - `heimdall console on` gives everyone with the "Send Console Commands" permission in Discord
   the same power as the server's console. Garry's Mod itself still blocks a few commands, such
   as `quit` and `exec`.

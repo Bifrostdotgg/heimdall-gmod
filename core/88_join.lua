@@ -19,11 +19,13 @@ local FEW_CODES = 5
 local CHECK_SECONDS = 2
 -- Steam confirms who someone is some seconds after they join.
 local GIVE_UP_SECONDS = 180
+local ASK_AGAIN_SECONDS = 45
 
 query([[CREATE TABLE IF NOT EXISTS heimdall_join (
     steamid TEXT PRIMARY KEY, ok INTEGER NOT NULL, expires INTEGER NOT NULL, round INTEGER NOT NULL)]])
--- Who was given a code here, and from which address. Never sent to the bot.
-query("CREATE TABLE IF NOT EXISTS heimdall_join_codes (steamid TEXT PRIMARY KEY, code TEXT NOT NULL, ip TEXT NOT NULL, given INTEGER NOT NULL)")
+-- Who was given which code here, and at which address. Addresses are never sent to the bot.
+query([[CREATE TABLE IF NOT EXISTS heimdall_join_codes (
+    steamid TEXT NOT NULL, code TEXT NOT NULL, ip TEXT NOT NULL, given INTEGER NOT NULL, PRIMARY KEY (steamid, code))]])
 
 -- { role, readAt, round, discordName, roleName }. `role` is the one the list was made for.
 -- There is no list yet without it.
@@ -73,9 +75,16 @@ local function address(text)
     return (string.gsub(text or "", ":%d+$", ""))
 end
 
+local function isPrivate(ip)
+    local a, b = string.match(ip, "^(%d+)%.(%d+)%.%d+%.%d+$")
+    a, b = tonumber(a), tonumber(b)
+    return not a or a == 10 or a == 127 or (a == 192 and b == 168) or (a == 172 and b >= 16 and b <= 31)
+        or (a == 100 and b >= 64 and b <= 127)
+end
+
 -- The code this player was given a moment ago, or a new one. Nil when there is none.
 local function codeFor(steamId, ip)
-    local rows = query("SELECT code FROM heimdall_join_codes WHERE steamid = ? AND ip = ? AND given > ?",
+    local rows = query("SELECT code FROM heimdall_join_codes WHERE steamid = ? AND ip = ? AND given > ? ORDER BY given DESC LIMIT 1",
         steamId, ip, os.time() - CODE_SECONDS)
     local code = rows and rows[1].code or table.remove(spare)
     if not code then return nil end
@@ -130,31 +139,33 @@ end)
 -- confirmed who they are, and if they came from the address that got the very code
 -- that was used: anyone can ask for one under someone else's Steam ID.
 local waiting = {}
-local checkWaiting
-
-local function wait(ply)
-    waiting[ply] = SysTime()
-    timer.Create("heimdall.join.waiting", CHECK_SECONDS, 0, checkWaiting)
-end
+-- When the bot was last told of a player. Again, if it does not answer.
+local told = {}
 
 local function finish(ply)
     local steamId = ply:SteamID64()
-    local rows = query("SELECT code FROM heimdall_join_codes WHERE steamid = ? AND ip = ?",
-        steamId, address(ply:IPAddress()))
+    local ip = address(ply:IPAddress())
+    -- An address that everyone behind it shares says nothing about who this is.
+    local rows = not isPrivate(ip) and query("SELECT code FROM heimdall_join_codes WHERE steamid = ? AND ip = ? ORDER BY given DESC LIMIT 20",
+        steamId, ip) or {}
     local here = core.playerRef(ply)
-    here.code = rows and rows[1].code or nil
-    core.whenReady(ply, function()
-        -- Not connected right now: later, then.
-        if core.state ~= "online" or not core.send("join.here", here) then wait(ply) end
-    end)
+    here.codes = {}
+    for i, row in ipairs(rows) do here.codes[i] = row.code end
+    core.whenReady(ply, function() core.send("join.here", here) end)
 end
 
-function checkWaiting()
+core.on["join.done"] = function(payload)
+    local ply = core.playerBySteamId(payload.steamId)
+    if ply then waiting[ply], told[ply] = nil, nil end
+end
+
+local function checkWaiting()
     for ply, since in pairs(waiting) do
-        if not IsValid(ply) or SysTime() - since > GIVE_UP_SECONDS then
-            waiting[ply] = nil
-        elseif core.state == "online" and ply:IsFullyAuthenticated() then
-            waiting[ply] = nil
+        local confirmed = IsValid(ply) and ply:IsFullyAuthenticated()
+        if not IsValid(ply) or (not confirmed and SysTime() - since > GIVE_UP_SECONDS) then
+            waiting[ply], told[ply] = nil, nil
+        elseif confirmed and core.state == "online" and SysTime() - (told[ply] or -ASK_AGAIN_SECONDS) >= ASK_AGAIN_SECONDS then
+            told[ply] = SysTime()
             finish(ply)
         end
     end
@@ -165,7 +176,8 @@ hook.Add("PlayerInitialSpawn", "heimdall.join", function(ply)
     if not core.isPlayer(ply) then return end
     local row = rowOf(ply:SteamID64())
     if not row or not row.pass then return end
-    wait(ply)
+    waiting[ply] = SysTime()
+    timer.Create("heimdall.join.waiting", CHECK_SECONDS, 0, checkWaiting)
 end)
 
 -- ── Keeping up with the bot ────────────────────────────────────────────────
