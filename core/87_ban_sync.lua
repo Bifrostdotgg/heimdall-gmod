@@ -23,11 +23,12 @@ local ADMIN = "Heimdall"
 
 -- ── The admin mods ─────────────────────────────────────────────────────────
 
--- "STEAM_0:1:5" as a SteamID64, or nil for anything that is not a person.
+-- "STEAM_0:1:5" as a SteamID64, or nil for anything that is not a person. A list can hold
+-- others that were typed wrong, which ban nobody.
 local function to64(steamId)
-    if not isstring(steamId) or not string.match(steamId, "^STEAM_%d:%d:%d+$") then return nil end
+    if not isstring(steamId) or not string.match(steamId, "^STEAM_0:[01]:%d+$") then return nil end
     local id = util.SteamIDTo64(steamId)
-    return id ~= "0" and id or nil
+    return id ~= "0" and util.SteamIDFrom64(id) == steamId and id or nil
 end
 
 -- Who did something, or nil for the server's console.
@@ -103,6 +104,13 @@ local function inForce(expires)
     return expires == 0 or expires > os.time()
 end
 
+-- The ban a player has in the admin mod right now.
+local function banOf(mod, steamId)
+    local ban = mod.list()[util.SteamIDFrom64(steamId)]
+    ban = istable(ban) and mod.read(ban) or nil
+    return ban and inForce(ban.expires) and ban or nil
+end
+
 local function bansOf(mod)
     local bans = {}
     for steamId, ban in pairs(mod.list()) do
@@ -127,6 +135,8 @@ query([[CREATE TABLE IF NOT EXISTS heimdall_bansync_reports (
 
 local STATE = "bansync"
 local on = core.readState(STATE).on == true
+-- Until the bot sends the settings again, which it may do one at a time.
+core.settings.banSync = on
 
 local agreed, pending = {}, {}
 for _, row in ipairs(query("SELECT steamid, id, expires FROM heimdall_bansync_agreed") or {}) do
@@ -151,8 +161,11 @@ local function forget(steamId)
     query("DELETE FROM heimdall_bansync_agreed WHERE steamid = ?", steamId)
 end
 
+-- Bans the bot took in without keeping them, by when they end. They stay the admin mod's own.
+local refused = {}
+
 local function clear()
-    agreed, pending = {}, {}
+    agreed, pending, refused = {}, {}, {}
     query("DELETE FROM heimdall_bansync_agreed")
     query("DELETE FROM heimdall_bansync_reports")
 end
@@ -172,7 +185,7 @@ local function flush()
         waiting = false
         flush()
     end)
-    core.send("punish.report", { items = items })
+    core.send("punish.report", { sentAt = os.time(), items = items })
 end
 
 -- When the bot confirmed each report. Its list shows it from the next read on.
@@ -181,6 +194,7 @@ local confirmedAt = {}
 core.on["punish.reported"] = function(payload)
     if not waiting or not istable(payload.keys) then return end
     waiting = false
+    local ids = istable(payload.bans) and payload.bans or {}
     local confirmed = {}
     for _, key in ipairs(payload.keys) do confirmed[key] = true end
     local any = false
@@ -191,6 +205,12 @@ core.on["punish.reported"] = function(payload)
             any = true
             confirmedAt[row.number] = SysTime()
             query("UPDATE heimdall_bansync_reports SET done = 1 WHERE number = ?", row.number)
+            if item and item.kind == "ban" then
+                -- From here on both know it, so when it is gone from the bot's list it was lifted.
+                local expires, id = item.expiresAt or 0, ids[item.key]
+                refused[item.steamId] = not id and expires or nil
+                if id then agree(item.steamId, { id = id, expires = expires }) end
+            end
         end
     end
     sql.Commit()
@@ -210,7 +230,8 @@ end
 
 local function banItem(ban)
     return {
-        kind = "ban", name = ban.name, reason = ban.reason, at = ban.at, by = ban.by, found = ban.found,
+        kind = "ban", name = ban.name, reason = isstring(ban.reason) and string.sub(ban.reason, 1, 400) or nil,
+        at = ban.at, by = ban.by, found = ban.found,
         expiresAt = ban.expires ~= 0 and ban.expires or nil,
     }
 end
@@ -236,6 +257,7 @@ end
 local function compare(mod, before)
     local ours, theirs, found = core.bans(), bansOf(mod), {}
     local function add(what, steamId, ban) found[#found + 1] = { what = what, steamId = steamId, ban = ban } end
+    local function wasRefused(steamId, ban) return refused[steamId] and same(refused[steamId], ban.expires) end
     for steamId, ban in pairs(ours) do
         local other, last = theirs[steamId], before[steamId]
         if pending[steamId] then
@@ -244,7 +266,7 @@ local function compare(mod, before)
             add("add", steamId, ban)
         elseif same(ban.expires, other.expires) then
             add("agree", steamId, ban)
-        elseif last and same(last.expires, ban.expires) then
+        elseif last and same(last.expires, ban.expires) and not wasRefused(steamId, other) then
             -- Changed in the admin mod while nobody was listening, at a time nobody knows.
             other.at = nil
             add("report", steamId, other)
@@ -257,7 +279,7 @@ local function compare(mod, before)
         if not ours[steamId] and not pending[steamId] then
             if last and same(last.expires, other.expires) then
                 add("ask", steamId, last)
-            elseif not same(other.expires, os.time()) then
+            elseif not same(other.expires, os.time()) and not wasRefused(steamId, other) then
                 other.found = true
                 add("report", steamId, other)
             end
@@ -296,7 +318,9 @@ local function doSome()
                 change("add", steamId, ban)
                 agree(steamId, ban)
             elseif item.what == "report" then
-                report(steamId, banItem(ban))
+                local mod = current()
+                local now = mod and banOf(mod, steamId)
+                if now and now.expires == ban.expires then report(steamId, banItem(ban)) end
             elseif item.what == "agree" then
                 agree(steamId, ban)
             elseif item.what == "forget" then
@@ -435,7 +459,7 @@ local function kicked(steamId, name, reason, by)
     -- A ban kicks as well, just before it is stored.
     timer.Simple(1, function()
         local mod = current()
-        if on and mod and not bansOf(mod)[id] then
+        if on and mod and not banOf(mod, id) then
             report(id, { kind = "kick", name = name, reason = reason, by = by })
         end
     end)
@@ -444,7 +468,11 @@ end
 hook.Add("ULibPlayerBanned", "heimdall.bansync", function(steamId, ban)
     if istable(ban) then banned(steamId, mods.ulx.read(ban)) end
 end)
-hook.Add("ULibPlayerUnBanned", "heimdall.bansync", function(steamId, admin) unbanned(steamId, personOf(admin)) end)
+hook.Add("ULibPlayerUnBanned", "heimdall.bansync", function(steamId, admin)
+    -- Without an admin it is ULX clearing away one that ran out, also when it was made longer
+    -- since. The console is NULL.
+    if admin ~= nil then unbanned(steamId, personOf(admin)) end
+end)
 hook.Add("ULibPlayerKicked", "heimdall.bansync", function(steamId, reason, admin)
     -- Without an admin another addon did it, for example for being away.
     if admin == nil then return end
