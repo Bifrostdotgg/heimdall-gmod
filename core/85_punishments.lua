@@ -39,23 +39,25 @@ local query = core.query
 
 query([[CREATE TABLE IF NOT EXISTS heimdall_punishments (
     id TEXT PRIMARY KEY, steamid TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, reason TEXT NOT NULL,
-    expires INTEGER NOT NULL, round INTEGER NOT NULL)]])
+    code TEXT NOT NULL, expires INTEGER NOT NULL, round INTEGER NOT NULL)]])
 query("CREATE INDEX IF NOT EXISTS heimdall_punishments_player ON heimdall_punishments (steamid)")
-query("CREATE TABLE IF NOT EXISTS heimdall_punishments_sync (one INTEGER PRIMARY KEY, cursor TEXT NOT NULL, round INTEGER NOT NULL)")
+query("CREATE TABLE IF NOT EXISTS heimdall_punishments_sync (one INTEGER PRIMARY KEY, cursor TEXT NOT NULL, round INTEGER NOT NULL, appeals TEXT NOT NULL)")
 
 -- Where this server is in the bot's list. A new round begins when the bot sends the
 -- whole list again; what is left of the round before goes once it is complete.
-local place = query("SELECT cursor, round FROM heimdall_punishments_sync WHERE one = 1")
+local place = query("SELECT cursor, round, appeals FROM heimdall_punishments_sync WHERE one = 1")
 local cursor = place and place[1].cursor or ""
 local round = place and tonumber(place[1].round) or 0
+-- Where a banned player can appeal. The code of the ban goes after it. "" for nowhere.
+local appeals = place and place[1].appeals or ""
 
--- What a player has of one kind: { reason, expires }, where 0 never expires. The
+-- What a player has of one kind: { reason, expires, code }, where 0 never expires. The
 -- longest, when there are more.
 function core.punishment(steamId, kind)
-    local rows = query([[SELECT reason, expires FROM heimdall_punishments
+    local rows = query([[SELECT reason, expires, code FROM heimdall_punishments
         WHERE steamid = ? AND type = ? AND (expires = 0 OR expires > ?)
         ORDER BY expires = 0 DESC, expires DESC LIMIT 1]], steamId, kind, os.time())
-    return rows and { reason = rows[1].reason, expires = tonumber(rows[1].expires) } or nil
+    return rows and { reason = rows[1].reason, expires = tonumber(rows[1].expires), code = rows[1].code } or nil
 end
 
 -- Every ban in force, by SteamID64. The longest, when a player has more.
@@ -96,9 +98,16 @@ local function timeLeft(expires)
     return table.concat(parts, " ")
 end
 
+-- Short, because the player has to type it: the game closes the message with nothing to click.
+function core.appealLine(ban)
+    if appeals == "" or ban.code == "" then return "" end
+    return "\n\nAppeal this ban at:\n" .. string.gsub(appeals, "^https://", "") .. "/" .. ban.code
+end
+
 local function banMessage(ban)
     return "You are banned from this server." .. because(ban.reason)
         .. "\n" .. (ban.expires == 0 and "This ban is permanent." or ("Time left: " .. timeLeft(ban.expires)))
+        .. core.appealLine(ban)
 end
 
 local function tell(ply, colour, text, reason)
@@ -260,7 +269,7 @@ core.listen("HeimdallServerChanged", function()
     -- They belong to the Discord server this one was connected to.
     query("DELETE FROM heimdall_punishments")
     query("DELETE FROM heimdall_punishments_sync")
-    cursor, round = "", 0
+    cursor, round, appeals = "", 0, ""
     for _, ply in ipairs(core.players()) do applyMutes(ply) end
 end)
 
@@ -294,12 +303,12 @@ function pull()
 end
 core.pullPunishments = pull
 
-local function store(payload, newRound)
+local function store(payload, newRound, newAppeals)
     for _, row in ipairs(payload.rows) do
         local ok
         if row.on == true then
-            _, ok = query("REPLACE INTO heimdall_punishments (id, steamid, type, name, reason, expires, round) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                row.id, row.steamId, row.type, row.name or "", row.reason or "", row.expiresAt or 0, newRound)
+            _, ok = query("REPLACE INTO heimdall_punishments (id, steamid, type, name, reason, code, expires, round) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                row.id, row.steamId, row.type, row.name or "", row.reason or "", row.code or "", row.expiresAt or 0, newRound)
         else
             _, ok = query("DELETE FROM heimdall_punishments WHERE id = ?", row.id)
         end
@@ -311,8 +320,8 @@ local function store(payload, newRound)
             newRound, os.time() - KEEP_SECONDS)
         if not ok then return false end
     end
-    local _, ok = query("REPLACE INTO heimdall_punishments_sync (one, cursor, round) VALUES (1, ?, ?)",
-        payload.cursor, newRound)
+    local _, ok = query("REPLACE INTO heimdall_punishments_sync (one, cursor, round, appeals) VALUES (1, ?, ?, ?)",
+        payload.cursor, newRound, newAppeals)
     return ok
 end
 
@@ -323,13 +332,15 @@ core.on["punish.page"] = function(payload)
 
     -- All of it or none of it, with the place in the list, so nothing is ever skipped.
     local newRound = payload.reset == true and round + 1 or round
+    -- Left out when the bot could not find out.
+    local newAppeals = isstring(payload.appealAddress) and payload.appealAddress or appeals
     sql.Begin()
-    if not store(payload, newRound) then
+    if not store(payload, newRound, newAppeals) then
         sql.Query("ROLLBACK")
         return retry()
     end
     sql.Commit()
-    cursor, round, failures = payload.cursor, newRound, 0
+    cursor, round, appeals, failures = payload.cursor, newRound, newAppeals, 0
 
     local concerned = {}
     for _, row in ipairs(payload.rows) do concerned[row.steamId] = true end

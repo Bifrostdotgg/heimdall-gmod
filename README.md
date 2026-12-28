@@ -12,6 +12,9 @@ Connects a Garry's Mod server to [Heimdall](https://heimdall.gg), a Discord bot.
   admin mods that use CAMI.
 - Bans, kicks, warnings, and mutes for text and voice, given in Discord or on the dashboard.
   Works without an admin mod.
+- The ban message says where to appeal, and an accepted appeal unbans the player.
+- Admins are told when someone plays on a copy of the game that a banned account owns. It can
+  be set to kick them instead.
 - The bans of ULX or FAdmin and those of Heimdall can be kept the same. Off until it is turned
   on for the server on the dashboard, which first shows what would be copied.
 - Other addons can share data with Discord. See [For developers](#for-developers).
@@ -58,6 +61,8 @@ The server keeps its key in `garrysmod/data/heimdall/server.json`. Do not share 
 - Only chat that every player can read is relayed. On DarkRP that is out of character chat
   (`//`, `/ooc` and `/a`), and in Trouble in Terrorist Town it leaves out the dead. The rest
   is off until it is turned on for the server on the dashboard.
+- The ban message only has an address once an appeal form on the dashboard is for
+  "Garry's Mod ban". The code at the end of it belongs to that one ban.
 - The server keeps its own copy of the bans and mutes, so they also count while Heimdall
   cannot be reached. `heimdall forget` deletes that copy.
 - While its bans are kept the same, a ban that goes missing from the admin mod is put back:

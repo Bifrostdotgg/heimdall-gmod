@@ -9,7 +9,7 @@ local core = {
     build = Heimdall.build,
     -- What to do with each kind of frame the bot sends: core.on[type](payload, frame)
     on = {},
-    settings = { relayLocalChat = false, roleSync = false, banSync = false },
+    settings = { relayLocalChat = false, roleSync = false, banSync = false, kickSecondAccounts = false },
     -- Bots are left out of everything. The tests turn this on.
     includeBots = false,
 }
